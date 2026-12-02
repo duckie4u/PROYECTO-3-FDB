@@ -1,15 +1,13 @@
-Main
- · PY
 """
 API de reseñas y calificaciones de Wheels Alpes (Entrega 3, MongoDB).
- 
+
 APEX no habla con MongoDB: el navegador llama a esta API (FastAPI) y la API
 consulta las colecciones `valoraciones` y `viajes_completados`.
- 
+
 Variables de entorno (en Render, Environment):
   MONGO_URI  mongodb://<usuario>:<contraseña>@157.253.236.88:8087/
   MONGO_DB   nombre de la base (el mismo usuario de Oracle/Mongo)
- 
+
 Identidad: APEX manda el usuario_id (el studentId de Oracle) que ya conoce por
 la sesión (G_STUDENT_ID). Los usuarios y los viajes se identifican con los
 mismos IDs que en Oracle.
@@ -17,7 +15,7 @@ mismos IDs que en Oracle.
 import os
 from datetime import datetime, timedelta, timezone
 from typing import Optional
- 
+
 from bson import ObjectId
 from bson.errors import InvalidId
 from fastapi import FastAPI, HTTPException, Query
@@ -25,7 +23,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from pymongo import MongoClient
 from pymongo.errors import DuplicateKeyError, WriteError
- 
+
 app = FastAPI(title="Wheels Alpes: reseñas y calificaciones")
 app.add_middleware(
     CORSMiddleware,
@@ -33,28 +31,28 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
- 
+
 client = MongoClient(os.environ["MONGO_URI"], tz_aware=True)
 db = client[os.environ["MONGO_DB"]]
 valoraciones = db["valoraciones"]
 viajes = db["viajes_completados"]
- 
+
 VISIBLES = ["PUBLICADA", "DESTACADA"]
- 
- 
+
+
 # ---------------------------------------------------------------- utilidades
- 
+
 def ahora():
     return datetime.now(timezone.utc)
- 
- 
+
+
 def oid(texto: str) -> ObjectId:
     try:
         return ObjectId(texto)
     except (InvalidId, TypeError):
         raise HTTPException(404, "La reseña no existe")
- 
- 
+
+
 def dia(texto: Optional[str], por_defecto: datetime) -> datetime:
     """Convierte 'AAAA-MM-DD' a fecha UTC. Si viene vacío usa el valor por defecto."""
     if not texto:
@@ -64,39 +62,39 @@ def dia(texto: Optional[str], por_defecto: datetime) -> datetime:
     except ValueError:
         raise HTTPException(422, "Las fechas deben tener el formato AAAA-MM-DD")
     return d.replace(tzinfo=timezone.utc)
- 
- 
+
+
 def rango(desde: Optional[str], hasta: Optional[str]):
     """Rango [desde, hasta+1 día). El día 'hasta' queda incluido."""
     d = dia(desde, datetime(2000, 1, 1, tzinfo=timezone.utc))
     h = dia(hasta, datetime(2100, 1, 1, tzinfo=timezone.utc)) + timedelta(days=1)
     return d, h
- 
- 
+
+
 def con_id(doc: dict) -> dict:
     doc["id"] = str(doc.pop("_id"))
     return doc
- 
- 
+
+
 def resena_o_404(rid: str) -> dict:
     r = valoraciones.find_one({"_id": oid(rid), "tipo": "RESENA"})
     if not r:
         raise HTTPException(404, "La reseña no existe")
     return r
- 
- 
+
+
 def viaje_o_404(viaje_id: str) -> dict:
     v = viajes.find_one({"_id": viaje_id})
     if not v:
         raise HTTPException(404, "El viaje no existe o no está completado")
     return v
- 
- 
+
+
 def fecha_viaje(v: dict) -> datetime:
     # Los viajes completados guardan fecha_fin; el viaje salió ~45 min antes.
     return v["fecha_fin"] - timedelta(minutes=45)
- 
- 
+
+
 def guardar(accion):
     """Ejecuta una escritura traduciendo los errores de MongoDB a errores HTTP."""
     try:
@@ -107,43 +105,43 @@ def guardar(accion):
         if e.code == 121:
             raise HTTPException(422, "El documento no cumple el esquema de validación")
         raise HTTPException(500, "Error al escribir en MongoDB")
- 
- 
+
+
 # ------------------------------------------------------------------- modelos
- 
+
 class NuevaResena(BaseModel):
     viaje_id: str
     pasajero_id: int
     puntuacion: int = Field(ge=1, le=5)
     comentario: str = Field(min_length=1, max_length=1000)
- 
- 
+
+
 class EditarResena(BaseModel):
     pasajero_id: int
     puntuacion: Optional[int] = Field(default=None, ge=1, le=5)
     comentario: Optional[str] = Field(default=None, min_length=1, max_length=1000)
- 
- 
+
+
 class NuevaCalificacion(BaseModel):
     viaje_id: str
     conductor_id: int
     pasajero_id: int
     puntuacion: int = Field(ge=1, le=5)
     comentario: Optional[str] = Field(default=None, max_length=200)
- 
- 
+
+
 class NuevaRespuesta(BaseModel):
     conductor_id: int
     texto: str = Field(min_length=1, max_length=1000)
- 
- 
+
+
 # ------------------------------------------------------------------- general
- 
+
 @app.get("/")
 def inicio():
     return {"estado": "API de Wheels Alpes funcionando"}
- 
- 
+
+
 @app.get("/conductores")
 def listar_conductores():
     """Conductores con viajes completados y su calificación promedio (para elegir perfil)."""
@@ -177,18 +175,18 @@ def listar_conductores():
             base[r["_id"]]["promedio"] = round(r["promedio"], 2)
             base[r["_id"]]["total_resenas"] = r["total"]
     return sorted(base.values(), key=lambda c: c["usuario_id"])
- 
- 
+
+
 @app.get("/universidades")
 def listar_universidades():
     return sorted(viajes.distinct("conductor.universidad"))
- 
- 
+
+
 @app.get("/zonas")
 def listar_zonas():
     return sorted(viajes.distinct("localidad_origen"))
- 
- 
+
+
 @app.get("/pasajeros/{pasajero_id}/viajes-por-resenar")
 def viajes_por_resenar(pasajero_id: int):
     """Viajes completados en los que el pasajero participó y que aún no ha reseñado (RF1)."""
@@ -209,8 +207,8 @@ def viajes_por_resenar(pasajero_id: int):
         for v in viajes.find({"pasajeros.usuario_id": pasajero_id}).sort("fecha_fin", -1)
         if v["_id"] not in ya
     ]
- 
- 
+
+
 @app.get("/conductores/{conductor_id}/pasajeros-por-calificar")
 def pasajeros_por_calificar(conductor_id: int):
     """Pares viaje-pasajero que el conductor aún no ha calificado (RF6)."""
@@ -233,10 +231,10 @@ def pasajeros_por_calificar(conductor_id: int):
                     "fecha_fin": v["fecha_fin"],
                 })
     return salida
- 
- 
+
+
 # ----------------------------------------------------- RF1 a RF3 (pasajero)
- 
+
 @app.post("/resenas", status_code=201)
 def crear_resena(d: NuevaResena):
     """RF1: reseñar a un conductor de un viaje completado en el que participó."""
@@ -267,8 +265,8 @@ def crear_resena(d: NuevaResena):
     }
     r = guardar(lambda: valoraciones.insert_one(doc))
     return {"mensaje": "Reseña creada", "id": str(r.inserted_id)}
- 
- 
+
+
 @app.put("/resenas/{rid}")
 def editar_resena(rid: str, d: EditarResena):
     """RF2: el pasajero edita texto y calificación mientras la reseña no esté eliminada."""
@@ -287,8 +285,8 @@ def editar_resena(rid: str, d: EditarResena):
     cambios["fecha_edicion"] = ahora()
     guardar(lambda: valoraciones.update_one({"_id": r["_id"]}, {"$set": cambios}))
     return {"mensaje": "Reseña actualizada"}
- 
- 
+
+
 @app.delete("/resenas/{rid}")
 def eliminar_resena_pasajero(rid: str, pasajero_id: int = Query(...)):
     """RF3: el pasajero elimina su propia reseña (sale del perfil público)."""
@@ -303,10 +301,10 @@ def eliminar_resena_pasajero(rid: str, pasajero_id: int = Query(...)):
                   "eliminacion": {"fecha": ahora(), "por": "PASAJERO"}}},
     ))
     return {"mensaje": "Reseña eliminada"}
- 
- 
+
+
 # ------------------------------------------------ RF4 y RF5 (consultas pasajero)
- 
+
 @app.get("/conductores/{conductor_id}/resenas")
 def resenas_de_conductor(
     conductor_id: int,
@@ -332,8 +330,8 @@ def resenas_de_conductor(
         "paginas": (total + tam - 1) // tam,
         "resenas": [con_id(x) for x in docs],
     }
- 
- 
+
+
 @app.get("/pasajeros/{pasajero_id}/resenas")
 def historial_pasajero(pasajero_id: int):
     """RF5: todas las reseñas que escribió el pasajero, con estado y si tuvo respuesta."""
@@ -354,10 +352,10 @@ def historial_pasajero(pasajero_id: int):
             "respuesta": x.get("respuesta"),
         })
     return salida
- 
- 
+
+
 # ------------------------------------------------------- RF6 a RF9 (conductor)
- 
+
 @app.post("/calificaciones", status_code=201)
 def calificar_pasajero(d: NuevaCalificacion):
     """RF6: el conductor califica a un pasajero de un viaje completado."""
@@ -384,8 +382,8 @@ def calificar_pasajero(d: NuevaCalificacion):
         doc["comentario"] = d.comentario
     r = guardar(lambda: valoraciones.insert_one(doc))
     return {"mensaje": "Calificación registrada", "id": str(r.inserted_id)}
- 
- 
+
+
 @app.put("/resenas/{rid}/respuesta")
 def responder_resena(rid: str, d: NuevaRespuesta):
     """RF7: el conductor agrega o edita la respuesta pública a una reseña recibida."""
@@ -399,8 +397,8 @@ def responder_resena(rid: str, d: NuevaRespuesta):
         {"$set": {"respuesta": {"texto": d.texto, "fecha": ahora()}}},
     ))
     return {"mensaje": "Respuesta guardada"}
- 
- 
+
+
 @app.delete("/resenas/{rid}/conductor")
 def eliminar_resena_conductor(rid: str, conductor_id: int = Query(...)):
     """RF8: el conductor elimina una reseña de su perfil (queda la marca de tiempo)."""
@@ -415,8 +413,8 @@ def eliminar_resena_conductor(rid: str, conductor_id: int = Query(...)):
                   "eliminacion": {"fecha": ahora(), "por": "CONDUCTOR"}}},
     ))
     return {"mensaje": "Reseña eliminada del perfil"}
- 
- 
+
+
 @app.get("/conductores/{conductor_id}/historial")
 def historial_conductor(
     conductor_id: int,
@@ -439,10 +437,10 @@ def historial_conductor(
         "respondida": isinstance(x.get("respuesta"), dict),
         "respuesta": x.get("respuesta"),
     } for x in docs]
- 
- 
+
+
 # ----------------------------------------------------------------- consultas
- 
+
 @app.get("/consultas/rfc1")
 def rfc1(desde: Optional[str] = None, hasta: Optional[str] = None,
          zona: Optional[str] = None):
@@ -476,8 +474,8 @@ def rfc1(desde: Optional[str] = None, hasta: Optional[str] = None,
         {"$limit": 10},
     ]
     return list(valoraciones.aggregate(pipeline))
- 
- 
+
+
 @app.get("/consultas/rfc2")
 def rfc2(conductor_id: int, anio: int = Query(..., ge=2000, le=2100)):
     """RFC2: evolución mes a mes de la calificación promedio de un conductor en un año."""
@@ -494,8 +492,8 @@ def rfc2(conductor_id: int, anio: int = Query(..., ge=2000, le=2100)):
         {"$sort": {"mes": 1}},
     ]
     return list(valoraciones.aggregate(pipeline))
- 
- 
+
+
 @app.get("/consultas/rfc3")
 def rfc3(universidad: str, desde: Optional[str] = None, hasta: Optional[str] = None):
     """RFC3: perfil comparativo de los conductores activos de una universidad."""
@@ -548,8 +546,8 @@ def rfc3(universidad: str, desde: Optional[str] = None, hasta: Optional[str] = N
         {"$sort": {"zona": 1, "promedio": -1}},
     ]
     return list(viajes.aggregate(pipeline))
- 
- 
+
+
 @app.get("/analitica/rfa1")
 def rfa1(conductor_id: int, desde: Optional[str] = None, hasta: Optional[str] = None):
     """RFA1: tablero de reputación del conductor (un solo $facet sobre `valoraciones`)."""
@@ -589,8 +587,8 @@ def rfa1(conductor_id: int, desde: Optional[str] = None, hasta: Optional[str] = 
         }},
     ]
     return list(valoraciones.aggregate(pipeline))[0]
- 
- 
+
+
 @app.get("/analitica/rfa2")
 def rfa2(pasajero_id: int, desde: Optional[str] = None, hasta: Optional[str] = None):
     """RFA2: tablero de reputación del pasajero (reseñas escritas y calificaciones recibidas)."""
@@ -620,4 +618,3 @@ def rfa2(pasajero_id: int, desde: Optional[str] = None, hasta: Optional[str] = N
         }},
     ]
     return list(valoraciones.aggregate(pipeline))[0]
- 
