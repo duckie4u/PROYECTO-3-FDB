@@ -594,7 +594,7 @@ def rfa2(pasajero_id: int, desde: Optional[str] = None, hasta: Optional[str] = N
     """RFA2: tablero de reputación del pasajero (reseñas escritas y calificaciones recibidas)."""
     d, h = rango(desde, hasta)
     pipeline = [
-        {"$match": {"fecha_creacion": {"$gte": d, "$lt": h}, "$or": [
+        {"$match": {"fecha_creacion": {"$gte": d, "$lt": h}, "estado": {"$in": VISIBLES}, "$or": [
             {"tipo": "RESENA", "autor.usuario_id": pasajero_id},
             {"tipo": "CALIFICACION", "destinatario.usuario_id": pasajero_id}]}},
         {"$facet": {
